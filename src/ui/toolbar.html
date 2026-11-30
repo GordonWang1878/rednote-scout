@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Rednote Scout</title>
+<style>
+  :root { --bg: #f6f6f4; --fg: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6; --accent: #d6303f; --ok: #2f7d4f; --err: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1e1e1c; --fg: #ecece8; --muted: #9a9a94; --line: #3a3a36; --accent: #ff5a66; --ok: #6cc28f; --err: #ff8a80; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 52px; background: var(--bg); color: var(--fg); font: 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; overflow: hidden; }
+  .bar { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 10px 0 84px; border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
+  button, input { -webkit-app-region: no-drag; font: inherit; color: inherit; }
+  button { height: 30px; min-width: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: transparent; cursor: pointer; }
+  button:disabled { opacity: .4; cursor: default; }
+  #export { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  input { flex: 1; min-width: 120px; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: transparent; }
+  #status { max-width: 42%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  #status.ok { color: var(--ok); } #status.err { color: var(--err); }
+  #tasks.paused { border-color: var(--err); background: var(--err); color: #fff; font-weight: 600; }
+  #tasks.paused:hover { filter: brightness(1.1); }
+  #tasks.waiting { border-color: var(--err); color: var(--err); }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="back" title="后退">‹</button>
+  <button id="forward" title="前进">›</button>
+  <button id="reload" title="刷新">↻</button>
+  <input id="addr" placeholder="输入网址或关键词搜索" spellcheck="false">
+  <button id="export" disabled>导出</button>
+  <button id="picker" style="display:none">勾选导出</button>
+  <button id="tasks">任务</button>
+  <span id="status"></span>
+</div>
+<script src="toolbar.js"></script>
+</body>
+</html>

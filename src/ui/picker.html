@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>勾选导出</title>
+<style>
+  :root { --bg: #f6f6f4; --card: #fff; --fg: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6; --accent: #d6303f; --ok: #2f7d4f; --err: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1e1e1c; --card: #262624; --fg: #ecece8; --muted: #9a9a94; --line: #3a3a36; --accent: #ff5a66; --ok: #6cc28f; --err: #ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+  header { position: sticky; top: 0; display: flex; gap: 8px; align-items: center; padding: 12px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
+  header .grow { flex: 1; color: var(--muted); }
+  button { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .4; cursor: default; }
+  ul { list-style: none; margin: 0; padding: 8px 16px 16px; }
+  li { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; margin-top: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  li.done { opacity: .55; }
+  li .t { font-weight: 500; }
+  li .m { color: var(--muted); margin-top: 2px; }
+  #msg.ok { color: var(--ok); } #msg.err { color: var(--err); }
+</style>
+</head>
+<body>
+<header>
+  <button id="all">全选</button>
+  <span class="grow" id="info">在主窗口搜索并向下滚动，结果会出现在这里</span>
+  <span id="msg"></span>
+  <button class="primary" id="go" disabled>导出所选</button>
+</header>
+<ul id="list"></ul>
+<script src="picker.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "name": "rednote-scout",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/src/main/main.js",
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test dist/tests/",
+    "start": "tsc -p . && electron .",
+    "check:offline": "tsc -p . && electron scripts/offline-checks.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.5",
+    "electron": "45.3.2",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "zod": "4.6.5"
+  },
+  "bin": {
+    "xhs": "dist/src/client/cli.js",
+    "xhs-mcp": "dist/src/client/mcp.js"
+  },
+  "license": "MIT",
+  "description": "小红书专用的 Electron 采集应用：被动截获页面数据，导出 Markdown 到本地 Obsidian vault"
+}

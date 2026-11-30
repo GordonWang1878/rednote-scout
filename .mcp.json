@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rednote": {
+      "command": "node",
+      "args": ["dist/src/client/mcp.js"]
+    }
+  }
+}

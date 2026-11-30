@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+<title>Rednote Scout 任务</title>
+<style>
+  :root { --bg: #f6f6f4; --card: #fff; --fg: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6; --accent: #d6303f; --ok: #2f7d4f; --warn: #a15c00; --err: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1e1e1c; --card: #262624; --fg: #ecece8; --muted: #9a9a94; --line: #3a3a36; --accent: #ff5a66; --ok: #6cc28f; --warn: #f0b04a; --err: #ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--fg); font: 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+  h2 { font-size: 15px; margin: 22px 0 10px; }
+  .banner { display: none; padding: 12px 14px; border: 1px solid var(--err); border-radius: 8px; color: var(--err); margin-bottom: 14px; align-items: center; gap: 12px; }
+  .banner.on { display: flex; }
+  .banner span { flex: 1; }
+  .meta { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  tr:last-child td { border-bottom: 0; }
+  td.target { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button { height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  button:disabled, input:disabled, select:disabled, textarea:disabled { opacity: .5; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  form { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+  label.wide { grid-column: span 4; }
+  label.half { grid-column: span 2; }
+  input, select, textarea { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+  textarea { min-height: 60px; resize: vertical; }
+  .row { display: flex; gap: 8px; align-items: center; grid-column: span 4; }
+  #formMsg { color: var(--err); }
+  .s-ok { color: var(--ok); } .s-quota { color: var(--warn); } .s-paused, .s-error { color: var(--err); }
+</style>
+</head>
+<body>
+<div class="banner" id="banner"><span id="bannerText"></span><button class="primary" id="resume">已处理，恢复</button></div>
+<div class="meta" id="statusLine"></div>
+
+<h2>任务</h2>
+<table>
+  <thead><tr><th>名称</th><th>类型</th><th>目标</th><th>门槛（赞/评/藏）</th><th>每次上限</th><th>时间</th><th>上次运行</th><th>下次运行</th><th></th></tr></thead>
+  <tbody id="tasks"></tbody>
+</table>
+
+<h2 id="formTitle">新建任务</h2>
+<p id="busyNotice" class="meta" hidden>任务运行中，暂不能运行、修改或新建任务；完成后可继续操作。</p>
+<form id="form">
+  <input type="hidden" name="id">
+  <label class="half">名称<input name="name" required placeholder="例如：上海露营"></label>
+  <label>类型<select name="type"><option value="keyword">关键词</option><option value="creator">博主主页</option><option value="url_list">链接清单</option></select></label>
+  <label>每次最多导出<input name="max_notes" type="number" min="1" value="20"></label>
+  <label class="wide">目标<textarea name="target" required placeholder="关键词 / 博主主页链接或 user_id / 每行一个帖子链接"></textarea></label>
+  <label>排序<select name="sort"><option value="general">综合</option><option value="latest">最新</option><option value="likes">最多点赞</option><option value="comments">最多评论</option><option value="collects">最多收藏</option></select></label>
+  <label>发布时间<select name="publish_time"><option value="any">不限</option><option value="day">一天内</option><option value="week">一周内</option><option value="half_year">半年内</option></select></label>
+  <label>搜索范围<select name="search_scope"><option value="any">不限</option><option value="unseen">未看过</option><option value="seen">已看过</option><option value="followed">已关注</option></select></label>
+  <label>最少点赞<input name="min_likes" type="number" min="0" placeholder="不限"></label>
+  <label>最少评论<input name="min_comments" type="number" min="0" placeholder="不限"></label>
+  <label>最少收藏<input name="min_collects" type="number" min="0" placeholder="不限"></label>
+  <label><span>每天运行时间 <span id="scheduleZone"></span></span><input name="schedule" value="02:00" placeholder="02:00"></label>
+  <div class="row">
+    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="enabled" checked>启用</label>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="with_comments">抓评论（前 20 条）</label>
+    <span style="flex:1"></span>
+    <span id="formMsg"></span>
+    <button type="button" id="cancel">清空</button>
+    <button type="submit" class="primary">保存</button>
+  </div>
+</form>
+
+<h2>最近运行</h2>
+<table>
+  <thead><tr><th>任务</th><th>开始</th><th>状态</th><th>导出</th><th>已有/打标</th><th>门槛滤掉</th><th>失败</th><th>说明</th></tr></thead>
+  <tbody id="runs"></tbody>
+</table>
+<script src="tasks.js"></script>
+</body>
+</html>
