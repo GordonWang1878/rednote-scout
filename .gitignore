@@ -6,3 +6,4 @@ spike-out/
 .venv/
 __pycache__/
 *.pyc
+release/

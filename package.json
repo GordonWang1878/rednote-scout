@@ -1,6 +1,6 @@
 {
   "name": "rednote-scout",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "main": "dist/src/main/main.js",
@@ -8,11 +8,13 @@
     "build": "tsc -p .",
     "test": "tsc -p . && node --test dist/tests/",
     "start": "tsc -p . && electron .",
-    "check:offline": "tsc -p . && electron scripts/offline-checks.mjs"
+    "check:offline": "tsc -p . && electron scripts/offline-checks.mjs",
+    "dist:mac": "tsc -p . && electron-builder --mac"
   },
   "devDependencies": {
     "@types/node": "26.6.5",
     "electron": "45.3.2",
+    "electron-builder": "26.18.0",
     "typescript": "5.9.3"
   },
   "dependencies": {
@@ -22,6 +24,42 @@
   "bin": {
     "xhs": "dist/src/client/cli.js",
     "xhs-mcp": "dist/src/client/mcp.js"
+  },
+  "build": {
+    "appId": "com.rednote.scout",
+    "productName": "Rednote Scout",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/src/**",
+      "!dist/src/**/*.map",
+      "src/ui/**",
+      "scripts/transcribe.py",
+      "package.json"
+    ],
+    "asar": false,
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "build/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    }
   },
   "license": "MIT",
   "description": "小红书专用的 Electron 采集应用：被动截获页面数据，导出 Markdown 到本地 Obsidian vault"

@@ -25,13 +25,42 @@
 
 ## 环境要求
 
-- macOS（定时运行依赖 launchd；本地转写依赖 Apple Silicon 上的 mlx-whisper）
-- Node.js 22.13 或更高（推荐 24 及以上；数据库用的是 Node 内置的 `node:sqlite`）
+- macOS，Apple Silicon（安装包是 arm64；定时运行依赖 launchd）
 - git（vault 里的每次导出都会提交到 vault 自己的 git 仓库）
 - 可选：Python 3、`mlx-whisper`、`ffmpeg`（只有视频没有平台字幕时，才需要本地转写）
 - 可选：Obsidian（vault 就是一个普通的 Markdown 文件夹，用什么打开都可以）
+- 从源码运行时另需 Node.js 22.13 或更高（推荐 24 及以上；数据库用的是 Node 内置的 `node:sqlite`）；用安装包不需要
 
 ## 安装
+
+### 方式一：安装包（推荐）
+
+1. 在 [Releases](../../releases) 下载 `Rednote Scout-<版本>-arm64.dmg`，打开后把 **Rednote Scout** 拖进「应用程序」。
+2. **第一次打开会被系统拦截**：安装包没有苹果开发者签名和公证，macOS 会提示「无法验证开发者」或「已损坏」。处理方法任选其一：
+   - 在「应用程序」里**右键**点 Rednote Scout →「打开」→ 再点「打开」；
+   - 或打开「系统设置 → 隐私与安全性」，在下方找到 Rednote Scout，点「仍要打开」；
+   - 或在终端执行 `xattr -dr com.apple.quarantine "/Applications/Rednote Scout.app"`。
+
+   之后就能像普通应用一样打开。
+
+**命令行**：安装包自带运行环境，不需要另装 Node。在 `~/.zshrc` 里加一行别名：
+
+```bash
+alias xhs='ELECTRON_RUN_AS_NODE=1 "/Applications/Rednote Scout.app/Contents/MacOS/Rednote Scout" "/Applications/Rednote Scout.app/Contents/Resources/app/dist/src/client/cli.js"'
+```
+
+然后就可以用下文的 `xhs` 命令，例如 `xhs mode scheduled` 安装定时服务（会指向「应用程序」里的这个 Rednote Scout）。
+
+**视频本地转写（可选）**：自己建一个 Python 环境，再把它的路径写进设置：
+
+```bash
+python3 -m venv ~/rednote-venv && ~/rednote-venv/bin/pip install mlx-whisper
+brew install ffmpeg
+```
+
+在 `~/Library/Application Support/RedNote/settings.json` 里设置 `"pythonPath": "/Users/<你的用户名>/rednote-venv/bin/python"`（要写完整路径，不能用 `~`），重启应用。
+
+### 方式二：从源码运行
 
 ```bash
 git clone <本仓库地址> rednote-scout
@@ -46,7 +75,7 @@ brew install ffmpeg
 
 ## 第一次使用
 
-1. 运行 `npm start`，在打开的窗口里扫码登录小红书（建议用小号）。
+1. 打开 Rednote Scout（从源码运行时是 `npm start`），在窗口里扫码登录小红书（建议用小号）。
 2. 打开任意一篇帖子，点工具栏的「导出」，确认 vault 里出现了 Markdown（默认在 `~/Obsidian/RedNote/raw/xhs/manual/`）。
 3. 点工具栏的「任务」，新建一个关键词任务（「每次最多导出」先设 3–5），点「立即运行」试一次。
 
@@ -59,7 +88,7 @@ REDNOTE_USER_DATA=~/rednote-trial npm start
 ## 命令行
 
 ```bash
-node dist/src/client/cli.js <命令>     # 或 npm link 后直接用 xhs
+xhs <命令>     # 安装包：用上面的别名；源码：node dist/src/client/cli.js <命令>，或 npm link 后直接用 xhs
 ```
 
 | 命令 | 作用 |
@@ -116,6 +145,7 @@ vault（默认 `~/Obsidian/RedNote`）：程序只写 `raw/xhs/<任务名>/`，�
 ```bash
 npm test                # 编译并运行全部离线测试
 npm run check:offline   # 用真实浏览器驱动跑本地页面场景（不访问小红书）
+npm run dist:mac        # 打包：release/ 下生成 .app、.dmg、.zip（ad-hoc 签名，未公证）
 ```
 
 - 分层：`src/driver/` 只负责打开页面、交出原始响应；`src/core/` 是纯逻辑（解析、渲染、去重、存储、调度）；`src/main/` 是 Electron 主进程；`src/client/` 是命令行和 MCP。

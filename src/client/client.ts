@@ -7,6 +7,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { sameDir } from '../core/paths.js';
+import { appCommand } from './app-command.js';
 
 export function defaultDataDir(home = os.homedir()): string {
   return path.join(home, 'Library', 'Application Support', 'RedNote');
@@ -92,8 +93,8 @@ export function isolationEnvFor(dir: string, env: NodeJS.ProcessEnv = process.en
 /** Starts the Electron app detached if it is not answering, then waits for the API. */
 export async function ensureRunning(timeoutMs = 60_000): Promise<void> {
   if (await alive()) return;
-  const electron = path.join(REPO_ROOT, 'node_modules', '.bin', 'electron');
-  if (!fs.existsSync(electron)) throw new Error(`RedNote app not running and Electron not found at ${electron}`);
+  const app = appCommand(REPO_ROOT);
+  if (!fs.existsSync(app.command)) throw new Error(`Rednote Scout is not running and could not be found at ${app.command}`);
   // Only a minimal env: an inherited ELECTRON_RUN_AS_NODE would run the app as plain Node, and dev
   // variables (REDNOTE_SMOKE, REDNOTE_VAULT, ...) would turn it into a smoke run or a temp vault.
   const env: NodeJS.ProcessEnv = { REDNOTE_LAUNCHED_BY: 'client' };
@@ -101,7 +102,7 @@ export async function ensureRunning(timeoutMs = 60_000): Promise<void> {
   // Only pass isolation on when the profile really is somewhere else: exporting the formal dir as
   // "isolated" would make the app rewrite the real settings (vault/port) and skip the spike login.
   Object.assign(env, isolationEnvFor(DATA_DIR));
-  const child = spawn(electron, [REPO_ROOT], { detached: true, stdio: 'ignore', env });
+  const child = spawn(app.command, app.args, { detached: true, stdio: 'ignore', env });
   child.unref();
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {

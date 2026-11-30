@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { canonicalDir, sameDir } from '../core/paths.js';
+import { appCommand } from './app-command.js';
 
 /** Minute past each hour the scheduled job checks for due tasks: a task set for 05:00 runs at 05:05. */
 export const CHECK_MINUTE = 5;
@@ -104,8 +105,8 @@ export function plistMentionsDir(xml: string, env: NodeJS.ProcessEnv): boolean {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export function plist(mode: Mode, env: NodeJS.ProcessEnv = process.env): string {
-  const electron = path.join(REPO_ROOT, 'node_modules', '.bin', 'electron');
-  const args = [electron, REPO_ROOT, ...(mode === 'scheduled' ? ['--run-due'] : [])];
+  const app = appCommand(REPO_ROOT);
+  const args = [app.command, ...app.args, ...(mode === 'scheduled' ? ['--run-due'] : [])];
   const trigger = mode === 'resident' ? '<key>RunAtLoad</key><true/>' : `<key>StartCalendarInterval</key><dict><key>Minute</key><integer>${CHECK_MINUTE}</integer></dict>`;
   const logDir = path.join(dataDirFor(env), 'logs');
   // The service must boot the same profile the user configured, not whatever the login session has.

@@ -214,3 +214,13 @@ test('warnings are redacted before Node prints them', async () => {
   assert.equal((seen[1] as Error).message, 'see https://x.com/b?…');
   assert.doesNotMatch(JSON.stringify(seen.map(String)), /SECRET/);
 });
+
+test('the app starts from a source checkout through Electron, from a bundle through its own executable', async () => {
+  const { appCommand } = await import('../src/client/app-command.js');
+  assert.deepEqual(appCommand('/Users/x/GitHub/rednote-scout'), { command: '/Users/x/GitHub/rednote-scout/node_modules/.bin/electron', args: ['/Users/x/GitHub/rednote-scout'], packaged: false });
+  assert.deepEqual(appCommand('/Applications/Rednote Scout.app/Contents/Resources/app'), {
+    command: '/Applications/Rednote Scout.app/Contents/MacOS/Rednote Scout',
+    args: [],
+    packaged: true,
+  });
+});
