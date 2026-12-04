@@ -474,8 +474,31 @@ async function runListProbe(keyword: string, out: string) {
     const [sort, publish_time, search_scope] = (process.env.REDNOTE_LIST_PROBE_FILTERS ?? '').split(',');
     const filters = validateFilters({ sort, publish_time, search_scope });
     const want = Number(process.env.REDNOTE_LIST_PROBE_WANT) || 100;
-    const items = await collectList(ctx, { type: 'keyword', target: keyword, ...filters }, want, () => true);
-    result = { items: items.length, filters, noteIds: items.map(i => i.noteId) };
+    // REDNOTE_LIST_PROBE_SORTS="likes,comments,collects,latest": the runner's sort rotation, one search
+    // per order in this instance, 5-10 s apart; reports how many notes each order adds to the ones before.
+    const sorts = process.env.REDNOTE_LIST_PROBE_SORTS?.split(',').filter(Boolean);
+    if (sorts?.length) {
+      const seen = new Set<string>();
+      const orders: unknown[] = [];
+      for (const [i, sort] of sorts.entries()) {
+        if (i) await new Promise(r => setTimeout(r, 5000 + Math.random() * 5000));
+        const f = validateFilters({ ...filters, sort });
+        const listOut: { stop?: string } = {};
+        try {
+          const items = await collectList(ctx, { type: 'keyword', target: keyword, ...f }, want, () => true, listOut, { moreSorts: i < sorts.length - 1 });
+          const fresh = items.filter(it => !seen.has(it.noteId)).length;
+          for (const it of items) seen.add(it.noteId);
+          orders.push({ sort, items: items.length, newVsEarlierOrders: fresh, stop: listOut.stop });
+        } catch (e) {
+          orders.push({ sort, error: String(e), risk: e instanceof RiskPause ? e.kind : null });
+          break;
+        }
+      }
+      result = { filters, orders, distinct: seen.size };
+    } else {
+      const items = await collectList(ctx, { type: 'keyword', target: keyword, ...filters }, want, () => true);
+      result = { items: items.length, filters, noteIds: items.map(i => i.noteId) };
+    }
   } catch (e) {
     result = { error: String(e), risk: e instanceof RiskPause ? e.kind : null };
   }
@@ -1012,6 +1035,7 @@ app.whenReady().then(async () => {
   driver.on('navigation-timeout-diagnostic', details => log('navigation timeout diagnostic', details));
   driver.on('navigation-list-diagnostic', details => log('navigation list diagnostic', details));
   driver.on('navigation-sw-warm-timeout', () => log('service worker warm-up timed out'));
+  driver.on('navigation-sw-warm-unavailable', reason => log('service worker warm-up skipped', { reason }));
   driver.on('insecure-request-upgraded', resourceType => log('insecure request upgraded to https', { resourceType }));
   driver.wc.setWindowOpenHandler(({ url }) => {
     // Keep everything in the single xhs view instead of spawning popups; never while a job drives it.

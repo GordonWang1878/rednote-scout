@@ -10,7 +10,7 @@ import { filterLabels, validateFilters } from '../src/core/search-filters.js';
 import { Store } from '../src/core/db.js';
 import { Vault } from '../src/core/vault.js';
 import { Exporter } from '../src/core/exporter.js';
-import { collectList, runTask, passes, failureGuard, RiskPause, type RunnerCtx } from '../src/core/runner.js';
+import { collectList, runTask, passes, failureGuard, RiskPause, sortsAfter, type RunnerCtx } from '../src/core/runner.js';
 import { parseSearchNotes } from '../src/core/parse.js';
 import { defaultSettings } from '../src/core/settings.js';
 import { commentCollector, FlowError } from '../src/core/note-flow.js';
@@ -906,10 +906,8 @@ test('filter values: defaults mean none, unknown values are refused, labels foll
   assert.deepEqual(filterLabels({ sort: null, publish_time: null, search_scope: null }), []);
 });
 
-test('a list that keeps failing after 5 pages backs off first, then ends at the search limit', async () => {
-  const { ctx, store, driver, logs } = await setup();
-  driver.anyDetail = true;
-  // Five fresh pages arrive (one per screen), then every further request times out like the real site.
+/** Five fresh pages arrive (one per screen), then every further list request times out like the real site. */
+function deepFailingScroll(driver: FakeDriver) {
   let served = 1; // the first page comes with the search page itself
   driver.scroll = async () => {
     driver.scrolls++;
@@ -923,14 +921,108 @@ test('a list that keeps failing after 5 pages backs off first, then ends at the 
       driver.emit('capture', { url: 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes', status: 200, kind: 'api', body: JSON.stringify(body), ts: Date.now() });
     } else driver.emit('api-failure', { path: '/api/sns/web/v2/search/notes', status: null, error: 'net::ERR_ABORTED', ms: 6040 });
   };
-  const task = store.createTask({ name: 'cap', type: 'keyword', target: '露营', max_notes: 200 });
-  await runTask(ctx, task, { slotDate: '2026-10-21' });
+}
+
+test('a deep list that keeps failing with no other order left backs off first, then ends at the search limit', async () => {
+  const { ctx, driver, logs } = await setup();
+  deepFailingScroll(driver);
+  await collectList(ctx, { type: 'keyword', target: '露营' }, 200, () => true);
   const end = (logs.find(l => (l as any[])[0] === 'list collection end') as any[])[1];
   assert.equal(end.pages, 5);
   assert.equal(end.stop, 'search_limit');
   // #39 got a 6th page: a failure this deep may be passing, so it earns the usual slow-downs first.
   assert.equal(end.backoffs, 3);
   assert.equal(logs.filter(l => (l as any[])[0] === 'list backoff').length, 3);
+});
+
+test('a deep list that fails twice in a row ends at once when another order is waiting, and the run moves on to it', async () => {
+  const { ctx, store, driver, logs } = await setup();
+  driver.anyDetail = true;
+  deepFailingScroll(driver);
+  const task = store.createTask({ name: 'cap', type: 'keyword', target: '露营', sort: 'likes', max_notes: 200 });
+  // This fake site keeps failing under the next order too, so that one ends refused and the slot is
+  // retried an hour later, as before rotation existed.
+  await assert.rejects(runTask(ctx, task, { slotDate: '2026-10-21' }), (e: any) => e instanceof RiskPause && e.kind === 'refused');
+  const ends = logs.filter(l => (l as any[])[0] === 'list collection end').map(l => (l as any[])[1]);
+  assert.equal(ends[0].pages, 5);
+  assert.equal(ends[0].stop, 'search_limit');
+  assert.equal(ends[0].backoffs, 0); // no minutes spent waiting on a search that is done
+  assert.equal(ends[0].deepFails, 2);
+  const firstEnd = logs.findIndex(l => (l as any[])[0] === 'list collection end');
+  assert.equal(logs.slice(0, firstEnd).filter(l => (l as any[])[0] === 'list backoff').length, 0);
+  const rot = logs.filter(l => (l as any[])[0] === 'sort rotation').map(l => (l as any[])[1]);
+  assert.deepEqual(rot[0], { from: 'likes', to: 'comments', after: 'search_limit', want: rot[0].want });
+  assert.doesNotMatch(JSON.stringify(rot), /露营/);
+});
+
+test('sort rotation: a used-up keyword tries the next orders in the same run, each note handled once', async () => {
+  const { ctx, store, driver, logs } = await setup();
+  driver.anyDetail = true;
+  // Every order serves the same few notes and nothing new after them: each order is used up in turn.
+  driver.scroll = async () => {
+    driver.scrolls++;
+    if (driver.scrolls % 3 === 0) driver.emit('capture', { url: 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes', status: 200, kind: 'api', body: read('search_notes.page1.json'), ts: Date.now() });
+  };
+  const task = store.createTask({ name: 'rot', type: 'keyword', target: '露营', sort: 'likes', max_notes: 100 });
+  const s = await runTask(ctx, task, { slotDate: '2026-10-21' });
+  assert.equal(s.status, 'ok');
+  const rot = logs.filter(l => (l as any[])[0] === 'sort rotation').map(l => (l as any[])[1]);
+  assert.deepEqual(rot.map(r => [r.from, r.to, r.after]), [
+    ['likes', 'comments', 'exhausted'],
+    ['comments', 'collects', 'exhausted'],
+    ['collects', 'latest', 'exhausted'],
+  ]);
+  // Each order clicks its own label on a fresh search page.
+  assert.equal(driver.opened.filter(u => u.includes('/search_result')).length, 4);
+  // Notes seen under an earlier order are neither opened nor counted again.
+  const notes = driver.opened.filter(u => u.includes('/explore/'));
+  assert.equal(new Set(notes).size, notes.length);
+  const all = new Set([...parseSearchNotes(JSON.parse(read('search_notes.page1.json'))).items, ...parseSearchNotes(JSON.parse(read('search_notes.page2.json'))).items].map(i => i.noteId));
+  assert.equal(s.exported + s.skipped + s.filtered + s.failed, all.size);
+});
+
+test('sort rotation does not start when the list was long enough or the site refused', async () => {
+  {
+    const { ctx, store, driver, logs } = await setup();
+    driver.anyDetail = true;
+    const task = store.createTask({ name: 'enough2', type: 'keyword', target: '露营', sort: 'likes', max_notes: 1 });
+    await runTask(ctx, task, { slotDate: '2026-10-21' });
+    assert.equal(logs.filter(l => (l as any[])[0] === 'sort rotation').length, 0);
+  }
+  {
+    const { ctx, store, driver, logs } = await setup();
+    driver.anyDetail = true;
+    driver.scroll = async () => {
+      driver.scrolls++;
+      driver.emit('api-request', { path: '/api/sns/web/v2/search/notes' });
+      driver.emit('api-failure', { path: '/api/sns/web/v2/search/notes', status: null, error: 'net::ERR_ABORTED', ms: 6030 });
+    };
+    const task = store.createTask({ name: 'refused3', type: 'keyword', target: '露营', sort: 'likes', max_notes: 100 });
+    await assert.rejects(runTask(ctx, task, { slotDate: '2026-10-21' }), (e: any) => e instanceof RiskPause && e.kind === 'refused');
+    assert.equal(logs.filter(l => (l as any[])[0] === 'sort rotation').length, 0);
+  }
+});
+
+test('sort rotation that the filter panel refuses ends the run normally with what it has', async () => {
+  const { ctx, store, driver, logs } = await setup();
+  driver.anyDetail = true;
+  driver.filterFail = ['最多评论'];
+  driver.scroll = async () => {
+    driver.scrolls++;
+    if (driver.scrolls % 3 === 0) driver.emit('capture', { url: 'https://so.xiaohongshu.com/api/sns/web/v2/search/notes', status: 200, kind: 'api', body: read('search_notes.page1.json'), ts: Date.now() });
+  };
+  const task = store.createTask({ name: 'rot-f', type: 'keyword', target: '露营', sort: 'likes', max_notes: 100 });
+  const s = await runTask(ctx, task, { slotDate: '2026-10-21' });
+  assert.equal(s.status, 'ok');
+  assert.ok(s.exported > 0);
+  assert.deepEqual((logs.find(l => (l as any[])[0] === 'sort rotation stopped') as any[])[1], { to: 'comments', reason: 'filter' });
+  assert.equal(store.getPause(), null);
+});
+
+test('sortsAfter: the task\'s own order first, then the rest in rotation order', () => {
+  assert.deepEqual(sortsAfter('likes'), ['comments', 'collects', 'latest']);
+  assert.deepEqual(sortsAfter('latest'), ['likes', 'comments', 'collects']);
+  assert.deepEqual(sortsAfter(null), ['likes', 'comments', 'collects', 'latest']);
 });
 
 test('list collection logs enough when the first screen already covers max_notes', async () => {

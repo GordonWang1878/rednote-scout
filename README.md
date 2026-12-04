@@ -35,7 +35,7 @@
 
 ### 方式一：安装包（推荐）
 
-1. 在 [Releases](../../releases) 下载 `Rednote Scout-<版本>-arm64.dmg`，打开后把 **Rednote Scout** 拖进「应用程序」。
+1. 在 [Releases](../../releases) 下载 `Rednote-Scout-<版本>-arm64.dmg`（0.1.0 的文件名是 `Rednote.Scout-0.1.0-arm64.dmg`），打开后把 **Rednote Scout** 拖进「应用程序」。
 2. **第一次打开会被系统拦截**：安装包没有苹果开发者签名和公证，macOS 会提示「无法验证开发者」或「已损坏」。处理方法任选其一：
    - 在「应用程序」里**右键**点 Rednote Scout →「打开」→ 再点「打开」；
    - 或打开「系统设置 → 隐私与安全性」，在下方找到 Rednote Scout，点「仍要打开」；
@@ -146,6 +146,7 @@ vault（默认 `~/Obsidian/RedNote`）：程序只写 `raw/xhs/<任务名>/`，�
 npm test                # 编译并运行全部离线测试
 npm run check:offline   # 用真实浏览器驱动跑本地页面场景（不访问小红书）
 npm run dist:mac        # 打包：release/ 下生成 .app、.dmg、.zip（ad-hoc 签名，未公证）
+npm run deploy          # 测试、离线检查、打包，再替换「应用程序」里的 Rednote Scout（有实例在运行时拒绝，旧版留在 release/previous/）
 ```
 
 - 分层：`src/driver/` 只负责打开页面、交出原始响应；`src/core/` 是纯逻辑（解析、渲染、去重、存储、调度）；`src/main/` 是 Electron 主进程；`src/client/` 是命令行和 MCP。

@@ -56,6 +56,25 @@ const LIST_BACKOFFS = 3;
  * deep, ended at the search's practical limit: a normal end, not an environment problem.
  */
 const SEARCH_PAGE_CAP = 5;
+/**
+ * When the run can still change the sort (see SORT_ROTATION), a search this deep that fails twice in a
+ * row ends at once as search_limit: the backoffs (up to 3 min) are better spent on the next order, whose
+ * first pages the site answers readily. With no order left, the usual backoffs apply (#39, #46 were
+ * rescued by them).
+ */
+const DEEP_FAIL_STOP = 2;
+/**
+ * Orders tried in turn when a keyword is used up under the task's own sort (12-02: a most-likes task exported 8 of 20,
+ * most-likes pool dry). Each is a fresh "top ~100" of the same keyword; publish time and scope stay.
+ */
+export const SORT_ROTATION = ['likes', 'comments', 'collects', 'latest'] as const;
+/** List ends that mean "this order has nothing more to give", as opposed to the site refusing. */
+const ROTATE_ON = new Set(['exhausted', 'search_limit']);
+
+/** The orders to try after the task's own, in SORT_ROTATION order. */
+export function sortsAfter(sort: string | null | undefined): string[] {
+  return SORT_ROTATION.filter(x => x !== sort);
+}
 const LIST_BACKOFF_MIN_MS = 30_000;
 const LIST_BACKOFF_SPAN_MS = 30_000;
 const PARSE_FAIL_PAUSE = 5;
@@ -123,6 +142,8 @@ export async function collectList(
   accept: (it: ListItem) => boolean,
   /** Receives why the list ended (the same `stop` that is logged). */
   out?: { stop?: string },
+  /** Another sort will be tried if this one runs dry: end a failing deep search without backing off. */
+  opts: { moreSorts?: boolean } = {},
 ): Promise<ListItem[]> {
   const isSearch = task.type === 'keyword';
   // `gen` counts filter clicks: a list page belongs to the order in force when it arrived.
@@ -260,6 +281,7 @@ export async function collectList(
     let stop: 'enough' | 'no_more' | 'exhausted' | 'search_limit' | 'site_refused' | 'quota' | 'no_new_page' | 'max_screens' = 'max_screens';
     let emptyPages = 0;
     let backoffs = 0;
+    let deepFails = 0;
     // List failures counted before the last scrolls: a timeout from those scrolls can land while
     // they are still running (the page gives up after ~6 s), not only during the wait below.
     let failsMark = listFailCount;
@@ -272,7 +294,14 @@ export async function collectList(
       const r = refusal();
       if (r) throw new RiskPause('ratelimit', r.message);
       if (pages.length === consumed) {
-        if (listFailCount > failsMark) {
+        if (listFailCount > failsMark && opts.moreSorts && isSearch && pages.length >= SEARCH_PAGE_CAP) {
+          // Deep, and another order is waiting: scroll once more right away, then leave it to that order.
+          if (++deepFails >= DEEP_FAIL_STOP) {
+            stop = 'search_limit';
+            break;
+          }
+          stale = 0;
+        } else if (listFailCount > failsMark) {
           // The page asked and the site did not answer: slow down rather than call the list finished.
           if (backoffs >= LIST_BACKOFFS) {
             stop = isSearch && pages.length >= SEARCH_PAGE_CAP ? 'search_limit' : 'site_refused';
@@ -287,7 +316,7 @@ export async function collectList(
           stop = lastList !== 'failed' ? 'no_new_page' : isSearch && pages.length >= SEARCH_PAGE_CAP ? 'search_limit' : 'site_refused';
           break;
         }
-      } else stale = 0;
+      } else stale = deepFails = 0;
       let exhausted = false;
       for (; consumed < pages.length; consumed++) {
         let fresh = 0;
@@ -330,7 +359,7 @@ export async function collectList(
     if (r) throw new RiskPause('ratelimit', r.message);
     // Counts only: no keyword, URL or note ids.
     if (out) out.stop = stop;
-    ctx.log('list collection end', { stop, screens, pages: pages.length, items: all.size, accepted, want, lastHasMore: pages.at(-1)?.hasMore ?? null, scrolls, listRequests, listFailures, listFailureMs, emptyPages, backoffs });
+    ctx.log('list collection end', { stop, screens, pages: pages.length, items: all.size, accepted, want, lastHasMore: pages.at(-1)?.hasMore ?? null, scrolls, listRequests, listFailures, listFailureMs, emptyPages, backoffs, deepFails });
     return [...all.values()];
   } finally {
     ctx.driver.off('capture', onCap);
@@ -459,20 +488,55 @@ export async function runTask(ctx: RunnerCtx, task: TaskRow, opts: RunOptions = 
       }
     } else {
       const listStage = (it: ListItem) => passes(it.metrics, task) !== false;
-      const want = Math.max(0, task.max_notes - baseline);
-      const items = want ? await collectList(ctx, task, want, it => !isExported(it.noteId) && !progress.processed.has(it.noteId) && listStage(it), listOut) : [];
-      for (const it of items) if (it.xsecToken) ctx.store.rememberToken(it.noteId, it.xsecToken, source);
-      for (const it of items) {
-        if (!budgetLeft()) break;
-        if (!isExported(it.noteId) && !listStage(it)) {
-          s.filtered++;
-          continue;
+      // Notes already handled in this run (also those waiting in retryLater) are not candidates again.
+      const handled = new Set<string>();
+      const isSearch = task.type === 'keyword';
+      const rotation = isSearch ? sortsAfter(task.sort) : [];
+      const orders: (string | null)[] = [task.sort ?? null, ...rotation];
+      for (let i = 0; i < orders.length; i++) {
+        const want = Math.max(0, task.max_notes - batchExported());
+        if (!want || !budgetLeft()) break;
+        if (i > 0) {
+          if (!ROTATE_ON.has(listOut.stop ?? '')) break;
+          if (ctx.store.quotaUsed(ctx.accountId, 'list') >= ctx.settings.dailyListQuota) break;
+          // Option names only, never the keyword.
+          ctx.log('sort rotation', { from: orders[i - 1] ?? 'general', to: orders[i], after: listOut.stop, want });
+          await ctx.sleep(5000 + ctx.random() * 5000);
         }
-        if (!it.xsecToken && !isExported(it.noteId)) {
-          s.failed++;
-          continue;
+        let items: ListItem[];
+        try {
+          items = await collectList(
+            ctx,
+            { ...task, sort: orders[i] },
+            want,
+            it => !handled.has(it.noteId) && !isExported(it.noteId) && !progress.processed.has(it.noteId) && listStage(it),
+            listOut,
+            { moreSorts: i < orders.length - 1 },
+          );
+        } catch (e) {
+          // A rotation is a bonus: if the panel will not take the extra order, keep what the run has.
+          if (i > 0 && e instanceof RiskPause && e.kind === 'filter') {
+            ctx.log('sort rotation stopped', { to: orders[i], reason: 'filter' });
+            listOut.stop = 'filter';
+            break;
+          }
+          throw e;
         }
-        await handleItem(noteUrl(it.noteId, it.xsecToken, source), it.noteId);
+        for (const it of items) if (it.xsecToken) ctx.store.rememberToken(it.noteId, it.xsecToken, source);
+        for (const it of items) {
+          if (!budgetLeft()) break;
+          if (handled.has(it.noteId)) continue;
+          handled.add(it.noteId);
+          if (!isExported(it.noteId) && !listStage(it)) {
+            s.filtered++;
+            continue;
+          }
+          if (!it.xsecToken && !isExported(it.noteId)) {
+            s.failed++;
+            continue;
+          }
+          await handleItem(noteUrl(it.noteId, it.xsecToken, source), it.noteId);
+        }
       }
     }
     // The site stopped answering before the list was long enough (AI落地 #47, 11-25: 0 pages, 0 exports,

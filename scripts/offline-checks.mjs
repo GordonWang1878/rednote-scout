@@ -7,13 +7,32 @@
 //   D  a page that never finishes loading: page lookups return their fallback within ~5 s
 //   E  a dropped connection: navigate() returns null at once, not after its timeout
 //   F  offscreen view in a hidden window: wheel scrolling pages an infinite list (display-off case)
+// Electron Service Worker defect (docs/research/2026-11-10-sw-repro): with a registered but not running
+// worker, a navigation whose connection is reset hangs (still true in 45.3.2). The driver warms the
+// worker first. These must hold whether or not Electron has fixed the defect:
+//   R  setup: register a worker on a local https site (www.example.test -> 127.0.0.1)
+//   G  MUST: a normal driver navigation to a reset connection ends within seconds (the workaround works)
+//   H  MUST: with the warm-up API missing or throwing, navigation still goes ahead (workaround fails open)
+//   I  INFO only, never fails: Electron's own defect, in a plain session (no webRequest listener), as
+//      the original repro: "defect present" or "fixed upstream" (see docs/spec.md for what to do then)
+//   J  INFO only, never fails: the app's own session without the warm-up. Any webRequest listener (the
+//      app has the http->https one) happens to route requests around the defect (2026-12-04, 2/2 runs);
+//      that is an undocumented side effect, so the warm-up stays. J tells whether that still holds.
 import { app, BrowserWindow } from 'electron';
 import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// The worker must survive between processes (registered in R, cold in G/I): a shared userData dir.
+if (process.env.OFFLINE_DATA) app.setPath('userData', process.env.OFFLINE_DATA);
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP www.example.test 127.0.0.1');
+const SW_ORIGIN = 'https://www.example.test:8443';
+const SW_JS = `self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch', e => { if (new URL(e.request.url).pathname === '/never') e.respondWith(fetch(e.request)); });`;
 const { ElectronDriver } = await import(path.join(ROOT, 'dist/src/driver/electron.js'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -58,16 +77,20 @@ const dropper = net.createServer(s => s.destroy());
 // One scenario per process, as in the app (one driver for the life of a process): after a window with a
 // driver view is destroyed, later loads in the same process fail with ERR_FAILED (seen on Electron 44 and 45).
 if (!process.env.ONLY) {
-  const { spawnSync } = await import('node:child_process');
+  const { spawnSync, execFileSync } = await import('node:child_process');
+  const os = await import('node:os');
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'rednote-offline-'));
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', path.join(data, 'k.pem'), '-out', path.join(data, 'c.pem'), '-days', '2', '-subj', '/CN=www.example.test'], { stdio: 'ignore' });
   let failed = false;
-  for (const id of ['A', 'B', 'C', 'D', 'E', 'F']) {
-    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, ONLY: id }, encoding: 'utf8' });
-    const lines = (r.stdout || '').split('\n').filter(l => /^(PASS|FAIL|electron )/.test(l));
+  for (const id of ['A', 'B', 'C', 'D', 'E', 'F', 'R', 'G', 'H', 'I', 'J']) {
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, ONLY: id, OFFLINE_DATA: data }, encoding: 'utf8' });
+    const lines = (r.stdout || '').split('\n').filter(l => /^(PASS|FAIL|INFO|electron )/.test(l));
     if (id === 'A') console.log(lines.find(l => l.startsWith('electron ')) ?? '');
-    const line = lines.find(l => /^(PASS|FAIL)/.test(l)) ?? `FAIL  ${id}  (no result; exit ${r.status ?? r.signal})`;
+    const line = lines.find(l => /^(PASS|FAIL|INFO)/.test(l)) ?? `FAIL  ${id}  (no result; exit ${r.status ?? r.signal})`;
     console.log(line);
-    if (!line.startsWith('PASS')) failed = true;
+    if (line.startsWith('FAIL')) failed = true; // INFO never fails the run
   }
+  fs.rmSync(data, { recursive: true, force: true });
   process.exit(failed ? 1 : 0);
 }
 
@@ -88,11 +111,39 @@ app.whenReady().then(async () => {
     if (only && !only.split(',').includes(name[0])) return;
     const t0 = Date.now();
     try {
-      const { ok, detail } = await fn();
-      results.push({ name, ok, detail, ms: Date.now() - t0 });
+      const { ok, detail, info } = await fn();
+      results.push({ name, ok, detail, info, ms: Date.now() - t0 });
     } catch (e) {
       results.push({ name, ok: false, detail: String(e), ms: Date.now() - t0 });
     }
+  };
+  // Local https site with a Service Worker, only for R/G/H/I (needs OFFLINE_DATA from the runner).
+  const swScenario = only && /[RGHIJ]/.test(only) && process.env.OFFLINE_DATA;
+  if (swScenario) {
+    const tls = { key: fs.readFileSync(path.join(process.env.OFFLINE_DATA, 'k.pem')), cert: fs.readFileSync(path.join(process.env.OFFLINE_DATA, 'c.pem')) };
+    await new Promise(r => https.createServer(tls, (q, res) => {
+      if (q.url.startsWith('/reset')) return void q.socket.destroy();
+      if (q.url === '/sw.js') { res.writeHead(200, { 'content-type': 'application/javascript' }); return void res.end(SW_JS); }
+      res.writeHead(200, { 'content-type': 'text/html' });
+      res.end(`<title>home</title><script>navigator.serviceWorker.register('/sw.js',{scope:'/'})</script>`);
+    }).listen(8443, '127.0.0.1', r));
+  }
+  // A plain session: no driver, no webRequest listener, as in the original repro.
+  const plainWindow = async () => {
+    const ses = (await import('electron')).session.fromPartition('persist:offline-plain');
+    ses.setCertificateVerifyProc((_req, cb) => cb(0));
+    await ses.setProxy({ mode: 'direct' });
+    return new BrowserWindow({ show: false, webPreferences: { partition: 'persist:offline-plain' } });
+  };
+  const swDriver = async () => {
+    const driver = new ElectronDriver('persist:offline-sw', undefined, true);
+    const ses = driver.wc.session;
+    ses.setCertificateVerifyProc((_req, cb) => cb(0)); // self-signed local test site
+    await ses.setProxy({ mode: 'direct' });
+    const win = new BrowserWindow({ width: 1280, height: 900, show: false });
+    win.contentView.addChildView(driver.view);
+    driver.view.setBounds({ x: 0, y: 52, width: 1280, height: 848 });
+    return { driver, win, ses };
   };
 
   await check('A late button, two options', async () => {
@@ -150,7 +201,59 @@ app.whenReady().then(async () => {
     return { ok: cards >= 60, detail: { cards, pagesLoaded: Math.max(0, cards / 20 - 1), offscreen: driver.offscreen } };
   });
 
+  await check('R register a Service Worker (setup)', async () => {
+    const { driver, win } = await swDriver();
+    await driver.wc.loadURL(`${SW_ORIGIN}/`).catch(() => {});
+    const plain = await plainWindow();
+    await plain.webContents.loadURL(`${SW_ORIGIN}/`).catch(() => {});
+    await sleep(2500);
+    const regs = await driver.evaluate('navigator.serviceWorker.getRegistrations().then(r => r.length)', 0);
+    const plainRegs = await plain.webContents.executeJavaScriptInIsolatedWorld(1999, [{ code: 'navigator.serviceWorker.getRegistrations().then(r => r.length)' }]).catch(() => 0);
+    win.destroy();
+    return { ok: regs >= 1 && plainRegs >= 1, detail: { appSession: regs, plainSession: plainRegs } };
+  });
+  await check('G cold worker + reset: driver navigation ends within seconds', async () => {
+    const { driver, win } = await swDriver();
+    const t0 = Date.now();
+    const r = await driver.navigate(`${SW_ORIGIN}/reset/?k=1`, undefined, 20_000);
+    const ms = Date.now() - t0;
+    win.destroy();
+    return { ok: r === null && ms < 10_000, detail: { ms, lastNavigationError: driver.lastNavigationError } };
+  });
+  await check('H warm-up API missing or throwing: navigation still goes ahead', async () => {
+    const { driver, win } = await swDriver();
+    const skipped = [];
+    driver.on('navigation-sw-warm-unavailable', reason => skipped.push(reason));
+    const out = {};
+    for (const [label, fake] of [['missing', () => null], ['throwing', () => () => { throw new Error('boom'); }]]) {
+      driver.startWorkerFn = fake; // stand-in for a future Electron without (or with a broken) startWorkerForScope
+      driver.warmUnavailableReported = false;
+      let threw = null;
+      await driver.navigate(`${SW_ORIGIN}/?${label}`, undefined, 3000).catch(e => { threw = String(e); });
+      const title = await driver.evaluate('document.title', '');
+      out[label] = { threw, title };
+    }
+    win.destroy();
+    const ok = Object.values(out).every(o => o.threw === null && o.title === 'home') && skipped.length === 2;
+    return { ok, detail: { ...out, skipped } };
+  });
+  await check('I Electron defect canary (plain session, cold worker, reset, no warm-up)', async () => {
+    const w = await plainWindow();
+    w.webContents.loadURL(`${SW_ORIGIN}/reset/?k=1`).catch(() => {});
+    await sleep(8000);
+    const hung = w.webContents.isLoadingMainFrame();
+    return { ok: true, info: true, detail: { result: hung ? 'defect present in Electron: keep the warm-up' : 'fixed upstream: the warm-up can be retired after a real-site check' } };
+  });
+  await check('J app session without warm-up (cold worker, reset)', async () => {
+    const { driver, win } = await swDriver();
+    driver.wc.loadURL(`${SW_ORIGIN}/reset/?k=1`).catch(() => {}); // raw load: deliberately no warm-up
+    await sleep(8000);
+    const hung = driver.wc.isLoadingMainFrame();
+    win.destroy();
+    return { ok: true, info: true, detail: { result: hung ? 'app session exposed without the warm-up: the warm-up is the only guard' : 'app session not exposed (webRequest side effect still holds); the warm-up stays as the documented guard' } };
+  });
+
   console.log(`electron ${process.versions.electron} / chromium ${process.versions.chrome}`);
-  for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}  (${r.ms} ms)  ${JSON.stringify(r.detail)}`);
+  for (const r of results) console.log(`${r.info ? 'INFO' : r.ok ? 'PASS' : 'FAIL'}  ${r.name}  (${r.ms} ms)  ${JSON.stringify(r.detail)}`);
   app.exit(results.every(r => r.ok) ? 0 : 1);
 });

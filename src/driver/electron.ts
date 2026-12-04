@@ -203,15 +203,54 @@ export class ElectronDriver extends EventEmitter implements Driver {
       const u = new URL(url);
       if (u.protocol === 'https:') scopes.add(`${u.origin}/`);
     } catch {}
-    const sw = this.wc.session.serviceWorkers;
-    await Promise.all([...scopes].map(scope => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const capped = new Promise<'timeout'>(resolve => { timer = setTimeout(() => resolve('timeout'), SW_WARM_TIMEOUT_MS); });
-      return Promise.race([sw.startWorkerForScope(scope).then(() => 'running' as const, () => 'none' as const), capped]).then(outcome => {
+    // A workaround for an Electron defect (cold worker + connection reset hangs the navigation; still
+    // there in 45.3.2, see docs/research/2026-11-10-sw-repro). It must stay harmless once Electron fixes
+    // the defect or drops the API: anything other than a working startWorkerForScope just skips the
+    // warm-up and the navigation goes ahead. Never let the warm-up fail a navigation.
+    const start = this.startWorkerFn();
+    if (!start) {
+      this.reportWarmUnavailable('startWorkerForScope is not available');
+      return;
+    }
+    await Promise.all(
+      [...scopes].map(async scope => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const capped = new Promise<'timeout'>(resolve => {
+          timer = setTimeout(() => resolve('timeout'), SW_WARM_TIMEOUT_MS);
+        });
+        let run: Promise<'running' | 'none'>;
+        try {
+          run = Promise.resolve(start(scope)).then(
+            () => 'running' as const,
+            () => 'none' as const,
+          );
+        } catch (e) {
+          this.reportWarmUnavailable(String((e as Error)?.message ?? e).slice(0, 120));
+          return;
+        }
+        const outcome = await Promise.race([run, capped]);
         clearTimeout(timer);
         if (outcome === 'timeout') this.emit('navigation-sw-warm-timeout');
-      });
-    }));
+      }),
+    );
+  }
+
+  /** startWorkerForScope bound to this session, or null when this Electron does not offer it. */
+  private startWorkerFn(): ((scope: string) => Promise<unknown>) | null {
+    try {
+      const sw = this.wc.session?.serviceWorkers as { startWorkerForScope?: (scope: string) => Promise<unknown> } | undefined;
+      return typeof sw?.startWorkerForScope === 'function' ? sw.startWorkerForScope.bind(sw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private warmUnavailableReported = false;
+  /** Logged once per process: the warm-up is skipped, navigation is unaffected. */
+  private reportWarmUnavailable(reason: string) {
+    if (this.warmUnavailableReported) return;
+    this.warmUnavailableReported = true;
+    this.emit('navigation-sw-warm-unavailable', reason);
   }
 
   /**
