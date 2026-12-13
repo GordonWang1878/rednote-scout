@@ -1,6 +1,10 @@
+<p align="center"><img src="build/social-preview.png" alt="Rednote Scout：小红书笔记 → Markdown 知识库" width="720"></p>
+
+<p align="center"><b>简体中文</b> · <a href="README.en.md">English</a></p>
+
 # Rednote Scout
 
-**把小红书笔记变成你自己的 Markdown 知识库。** Xiaohongshu (RedNote / 小红书 / XHS) → Markdown → Obsidian / LLM.
+**把小红书笔记变成你自己的 Markdown 知识库。**
 
 [![Release](https://img.shields.io/github/v/release/GordonWang1878/rednote-scout)](../../releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -9,7 +13,7 @@
 
 Rednote Scout 是一个 macOS 应用：你在它内置的浏览器里用自己的账号正常登录、浏览小红书，它在旁边**被动截获**页面本来就会加载的数据，把笔记（正文、标签、互动数据、图片链接、评论、视频文字稿）导出成带 frontmatter 的 Markdown，写进本地 Obsidian vault；也可以按关键词或博主建任务，**每天定时、无人值守地采集**。自带命令行和 **MCP 服务器**，Claude Code 等 AI 工具可以直接搜索、导出、查询。
 
-[English](#english) · [能做什么](#它能做什么) · [适合哪些场景](#适合哪些场景) · [导出示例](#导出示例) · [安装](#安装) · [常见问题](#常见问题)
+[能做什么](#它能做什么) · [适合哪些场景](#适合哪些场景) · [导出示例](#导出示例) · [安装](#安装) · [常见问题](#常见问题)
 
 > **免责声明**
 > 本项目仅供个人学习和研究使用。小红书的用户协议对自动化访问有限制，使用本工具产生的一切后果（包括但不限于账号被限制、封禁，以及数据使用上的合规问题）由使用者自行承担。请遵守小红书的用户协议和你所在地的法律法规，不要用于批量商业采集、转售数据或侵犯他人权益。
@@ -236,21 +240,6 @@ npm run deploy          # 测试、离线检查、打包，再替换「应用程
 - 解析页面里的 `__INITIAL_STATE__` 只用 `src/core/jsliteral.ts`，不用 `eval` 或 `vm`。
 - `tests/fixtures/xhs/` 里的样本已匿名化：博主昵称、ID、图片链接、标题、正文、评论和字幕都替换成了假数据，只保留数据结构。
 - 开发时访问真站请克制：每篇详情之间随机间隔 3–8 秒，不要主动触发验证码。
-
-## English
-
-**Rednote Scout** is a macOS app that turns Xiaohongshu (小红书, also known as RedNote or XHS) notes into Markdown files for Obsidian and LLM workflows.
-
-- **Passive capture, not an API scraper**: you log in with your own account in the app's built-in browser; it reads the responses the real page already loads (search results, note details, comments). No request-signature reverse engineering, no extra API calls; scrolling and sorting use real mouse events.
-- **Export** title, body, author, tags, likes / collects / comments / shares, publish time, IP location, image links, top comments, and video transcripts (platform subtitles, or local mlx-whisper) as Markdown with YAML frontmatter.
-- **Tasks**: by keyword (with sort and publish-time filters, automatic sort rotation when a keyword runs dry), by creator profile, or by URL list; like/comment/collect thresholds; de-duplication across runs.
-- **Unattended daily runs** via launchd, working with the display off or the screen locked; network problems retry and recover automatically; captchas pause and notify you.
-- **CLI (`xhs`) and an MCP server** so Claude Code and other AI agents can search, export and refresh notes.
-- Conservative rate limits by default (200 note pages and 300 list screens a day, 3–8 s between notes).
-
-Requirements: macOS on Apple Silicon. Download the `.dmg` from [Releases](../../releases/latest); the build is ad-hoc signed and not notarized, so right-click → Open the first time. The UI and docs are in Chinese.
-
-**Disclaimer**: for personal learning and research only. Xiaohongshu's terms restrict automated access; you are responsible for how you use this tool and for your account. Do not use it for bulk commercial collection or reselling data.
 
 ## 许可证
 
